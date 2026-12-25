@@ -75,7 +75,10 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     /// paired with its renumbered copy, right after the deleted legend's caption. "pictures kept": the real report's
     /// shape once the pictures are matched (Loreo, mitigation report 006, after SCR-4), where Word renumbers only the
     /// pictures' non-visual ids; the details' caption is paired and changed only inside its <c>SEQ</c> result, so its
-    /// paragraph mark is not deleted, and the details' picture, unchanged, stands between the two captions.</summary>
+    /// paragraph mark is not deleted, and the details' picture, unchanged, stands between the two captions. The other
+    /// "pictures kept" shapes put beside that picture other content without text, which is split like the bare
+    /// picture; with paragraph ids the two copies must not share the picture's <c>w14:paraId</c> or
+    /// <c>wp:docPr</c> id.</summary>
     public static IEnumerable<object[]> Shapes() => new[]
     {
         new object[] { "figures between the captions", new[] { "_Ref_fig_legend" } },
@@ -83,29 +86,54 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         new object[] { "captions only", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, two bookmarks", new[] { "_Ref_fig_types_a_b", "_Ref_fig_legend" } },
+        new object[] { "pictures kept, empty paragraph after the picture", new[] { "_Ref_fig_legend" } },
+        new object[] { "pictures kept, inserted paragraph before the picture", new[] { "_Ref_fig_legend" } },
+        new object[] { "pictures kept, paragraph ids on the picture", new[] { "_Ref_fig_legend" } },
     };
 
     /// <summary>The figures with the pictures Word keeps: the same image parts and names, ids renumbered. The original
     /// puts <paramref name="onLegend"/> on the legend's caption and <paramref name="onDetails"/> on the details'
-    /// caption; the revision puts both on the details' caption, now "Figure 24".</summary>
-    private static (WmlDocument Original, WmlDocument Revised) BuildWithPicturesKept(string[] onLegend, string[] onDetails)
+    /// caption; the revision puts both on the details' caption, now "Figure 24". <paramref name="detailsPicture"/>
+    /// writes what stands between the two captions from the details' picture id (2 in the original, 1 in the
+    /// revision); <paramref name="insertedBefore"/> goes into the revision only, before it; <paramref name="tail"/>
+    /// ends both documents.</summary>
+    private static (WmlDocument Original, WmlDocument Revised) BuildWithPicturesKept(string[] onLegend, string[] onDetails,
+        Func<int, string>? detailsPicture = null, string insertedBefore = "", string tail = "")
     {
         var all = onLegend.Concat(onDetails).ToArray();
+        detailsPicture ??= id => Image("rIdB", id, "Picture");
         var original = IrTestDocuments.FromBodyXmlWithImageParts(
-            Intro + Image("rIdA", 1, "Picture") + Caption("24", Legend, onLegend) + Image("rIdB", 2, "Picture") +
-            Caption("25", Details, onDetails) + Image("rIdC", 3, "Picture") + Caption("26", Rows) + References(all),
+            Intro + Image("rIdA", 1, "Picture") + Caption("24", Legend, onLegend) + detailsPicture(2) +
+            Caption("25", Details, onDetails) + Image("rIdC", 3, "Picture") + Caption("26", Rows) + References(all) + tail,
             ("rIdA", Png(1)), ("rIdB", Png(2)), ("rIdC", Png(3)));
         var revised = IrTestDocuments.FromBodyXmlWithImageParts(
-            Intro + Image("rIdB", 1, "Picture") + Caption("24", Details, all) + Image("rIdC", 2, "Picture") +
-            Caption("25", Rows) + References(all),
+            Intro + insertedBefore + detailsPicture(1) + Caption("24", Details, all) + Image("rIdC", 2, "Picture") +
+            Caption("25", Rows) + References(all) + tail,
             ("rIdB", Png(2)), ("rIdC", Png(3)));
         return (original, revised);
     }
 
+    /// <summary>The details' picture paragraph with <paramref name="before"/> and <paramref name="after"/> around its
+    /// run.</summary>
+    private static Func<int, string> PictureWith(string before, string after) =>
+        id => Image("rIdB", id, "Picture").Replace("<w:p>", "<w:p>" + before, StringComparison.Ordinal)
+            .Replace("</w:p>", after + "</w:p>", StringComparison.Ordinal);
+
     private static (WmlDocument Original, WmlDocument Revised) Build(string shape, string[] bookmarks)
     {
         if (shape.StartsWith("pictures kept", StringComparison.Ordinal))
-            return BuildWithPicturesKept(bookmarks, Array.Empty<string>());
+            return shape switch
+            {
+                "pictures kept, empty paragraph after the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    id => Image("rIdB", id, "Picture") + "<w:p/>"),
+                "pictures kept, inserted paragraph before the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    insertedBefore: "<w:p>" + R("A new note on the belts.") + "</w:p>"),
+                "pictures kept, paragraph ids on the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    id => Image("rIdB", id, "Picture").Replace("<w:p>",
+                        "<w:p xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" w14:paraId=\"1A2B3C4D\" " +
+                        "w14:textId=\"77777777\">", StringComparison.Ordinal)),
+                _ => BuildWithPicturesKept(bookmarks, Array.Empty<string>()),
+            };
         if (shape.StartsWith("figures", StringComparison.Ordinal))
         {
             var original = IrTestDocuments.FromBodyXmlWithImageParts(
@@ -143,28 +171,31 @@ public class DocxDiffRenumberedCaptionBookmarkTests
             if (copies != 1)
                 failures.Add($"redline: {name} on {copies} bookmarkStart(s)");
         }
-        CompareView(failures, "accept", revised.DocumentByteArray, DocxDiffOps.AcceptRevisions(redline), bookmarks);
-        CompareView(failures, "reject", original.DocumentByteArray, DocxDiffOps.RejectRevisions(redline), bookmarks);
-        CheckIdsAndSchema(failures, redline, original, revised);
+        CheckViewsIdsAndSchema(failures, redline, original, revised, bookmarks, bookmarks);
         Assert.True(failures.Count == 0, $"[{shape}]\n" + string.Join("\n", failures));
     }
 
     /// <summary>Several figures follow the removed one, each renumbered (the real report's shape): the moved
     /// bookmark lands on the renumbered caption, and the bookmarks of the later captions, which stay where they are,
-    /// keep enclosing their own caption's label and number in both views.</summary>
-    [Fact]
-    public void Compare_BookmarksOnCaptionsRenumberedInCascade_EncloseTheSameTextInBothViews()
+    /// keep enclosing their own caption's label and number in both views. Without <paramref name="pictureName"/> the
+    /// pictures differ by name; with it they are equal, as Word renumbers them, and stay unchanged between the
+    /// captions.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Picture")]
+    public void Compare_BookmarksOnCaptionsRenumberedInCascade_EncloseTheSameTextInBothViews(string? pictureName)
     {
         const string trees = ": Construction details of the hedges along the canal: type D";
         var names = new[] { "_Ref_fig_legend", "_Ref_fig_rows", "_Ref_fig_hedges" };
         var original = IrTestDocuments.FromBodyXmlWithImageParts(
-            Intro + Image("rIdA", 1) + Caption("24", Legend, names[0]) + Image("rIdB", 2) + Caption("25", Details) +
-            Image("rIdC", 3) + Caption("26", Rows, names[1]) + Image("rIdD", 4) + Caption("27", trees, names[2]) +
-            References(names),
+            Intro + Image("rIdA", 1, pictureName) + Caption("24", Legend, names[0]) + Image("rIdB", 2, pictureName) +
+            Caption("25", Details) + Image("rIdC", 3, pictureName) + Caption("26", Rows, names[1]) +
+            Image("rIdD", 4, pictureName) + Caption("27", trees, names[2]) + References(names),
             ("rIdA", Png(1)), ("rIdB", Png(2)), ("rIdC", Png(3)), ("rIdD", Png(4)));
         var revised = IrTestDocuments.FromBodyXmlWithImageParts(
-            Intro + Image("rIdB", 1) + Caption("24", Details, names[0]) + Image("rIdC", 2) +
-            Caption("25", Rows, names[1]) + Image("rIdD", 3) + Caption("26", trees, names[2]) + References(names),
+            Intro + Image("rIdB", 1, pictureName) + Caption("24", Details, names[0]) + Image("rIdC", 2, pictureName) +
+            Caption("25", Rows, names[1]) + Image("rIdD", 3, pictureName) + Caption("26", trees, names[2]) +
+            References(names),
             ("rIdB", Png(2)), ("rIdC", Png(3)), ("rIdD", Png(4)));
 
         var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
@@ -286,13 +317,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         var failures = new List<string>();
         if (NotUnchangedText(redline, "green belts") is { } problem)
             failures.Add(problem);
-        int pictureRevisions = Body(redline).Elements(W.p)
-            .Count(p => p.Descendants(W.drawing).Any() && p.Descendants().Any(e => e.Name == W.ins || e.Name == W.del));
-        if (pictureRevisions != 1)
-            failures.Add($"redline: {pictureRevisions} picture paragraph(s) with a revision, expected 1 (the removed figure)");
-        CompareView(failures, "accept", revised.DocumentByteArray, DocxDiffOps.AcceptRevisions(redline), bookmarks);
-        CompareView(failures, "reject", original.DocumentByteArray, DocxDiffOps.RejectRevisions(redline), bookmarks);
-        CheckIdsAndSchema(failures, redline, original, revised);
+        CheckOnlyTheRemovedPictureIsRevised(failures, redline);
+        CheckViewsIdsAndSchema(failures, redline, original, revised, bookmarks, bookmarks);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
@@ -312,6 +338,54 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
 
         Assert.Null(NotUnchangedText(redline, "planting plan"));
+    }
+
+    /// <summary>Control: the paragraph between the captions holds no text but something that must stay single or would
+    /// show a change that is not there. It is not split, and the captions keep the earlier handling: only the removed
+    /// figure's picture carries a revision, and accepting puts the bookmark on the revision's caption.</summary>
+    [Theory]
+    [InlineData("_Ref bookmark around the picture")]
+    [InlineData("PAGE field after the picture")]
+    public void Compare_TextFreeParagraphWithAMarkerOrAField_KeepsTheEarlierHandling(string content)
+    {
+        var bookmarks = new[] { "_Ref_fig_legend" };
+        var picture = content switch
+        {
+            "_Ref bookmark around the picture" => PictureWith("<w:bookmarkStart w:id=\"42\" w:name=\"_Ref_picture\"/>",
+                "<w:bookmarkEnd w:id=\"42\"/>"),
+            _ => PictureWith("", "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
+                                 "<w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r>" +
+                                 "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"),
+        };
+        var (original, revised) = BuildWithPicturesKept(bookmarks, Array.Empty<string>(), picture);
+
+        var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
+
+        var failures = new List<string>();
+        CheckOnlyTheRemovedPictureIsRevised(failures, redline);
+        CheckViewsIdsAndSchema(failures, redline, original, revised, bookmarks, Array.Empty<string>());
+        Assert.True(failures.Count == 0, $"[{content}]\n" + string.Join("\n", failures));
+    }
+
+    /// <summary>Only the removed figure's picture paragraph carries a revision: the details' picture stayed
+    /// unchanged, not split.</summary>
+    private static void CheckOnlyTheRemovedPictureIsRevised(List<string> failures, byte[] redline)
+    {
+        int pictureRevisions = Body(redline).Elements(W.p)
+            .Count(p => p.Descendants(W.drawing).Any() && p.Descendants().Any(e => e.Name == W.ins || e.Name == W.del));
+        if (pictureRevisions != 1)
+            failures.Add($"redline: {pictureRevisions} picture paragraph(s) with a revision, expected 1 (the removed figure)");
+    }
+
+    /// <summary>Accepting gives the revision's paragraphs with <paramref name="onAccept"/> where the revision has
+    /// them, rejecting the original's with <paramref name="onReject"/> where the original has them; ids and schema as
+    /// in <see cref="CheckIdsAndSchema"/>.</summary>
+    private static void CheckViewsIdsAndSchema(List<string> failures, byte[] redline, WmlDocument original,
+        WmlDocument revised, string[] onAccept, string[] onReject)
+    {
+        CompareView(failures, "accept", revised.DocumentByteArray, DocxDiffOps.AcceptRevisions(redline), onAccept);
+        CompareView(failures, "reject", original.DocumentByteArray, DocxDiffOps.RejectRevisions(redline), onReject);
+        CheckIdsAndSchema(failures, redline, original, revised);
     }
 
     /// <summary>Null when the text holding <paramref name="fragment"/> is unchanged in the redline: on one run, outside
@@ -346,11 +420,11 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         }
     }
 
-    /// <summary>Revision ids and bookmark ids are unique in the redline, and the redline adds no schema error the
-    /// inputs lack.</summary>
+    /// <summary>Ids and bookmark names are unique in the redline (<see cref="CheckUniqueIds"/>), and the redline adds
+    /// no schema error the inputs lack.</summary>
     private static void CheckIdsAndSchema(List<string> failures, byte[] redline, WmlDocument original, WmlDocument revised)
     {
-        CheckUniqueIds(failures, Body(redline));
+        CheckUniqueIds(failures, Body(redline), names: true);
         var known = PackageValidation.ErrorKeys(original, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription);
         known.UnionWith(PackageValidation.ErrorKeys(revised, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription));
         var fresh = PackageValidation.ErrorKeys(redline, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription)
@@ -359,15 +433,24 @@ public class DocxDiffRenumberedCaptionBookmarkTests
             failures.Add("schema: " + string.Join(" | ", fresh.Take(5)));
     }
 
-    private static void CheckUniqueIds(List<string> failures, XElement body)
+    /// <summary>Revision and bookmark ids, drawing ids (<c>wp:docPr/@id</c>) and paragraph ids (<c>w14:paraId</c>)
+    /// are each unique, and with <paramref name="names"/> bookmark names too: a paragraph written twice must not
+    /// repeat any of them. Names are left out on the bookmark pass alone, which leaves the other names' two copies to
+    /// the later steps.</summary>
+    private static void CheckUniqueIds(List<string> failures, XElement body, bool names)
     {
-        foreach (var kind in new[] { W.ins, W.del, W.bookmarkStart, W.bookmarkEnd })
+        void Unique(string what, IEnumerable<string?> values)
         {
-            var repeated = body.Descendants(kind).Select(e => (string?)e.Attribute(W.id)).GroupBy(i => i)
-                .Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+            var repeated = values.Where(v => v != null).GroupBy(v => v).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
             if (repeated.Count > 0)
-                failures.Add($"{kind.LocalName}: repeated w:id [{string.Join(",", repeated)}]");
+                failures.Add($"{what}: repeated [{string.Join(",", repeated)}]");
         }
+        foreach (var kind in new[] { W.ins, W.del, W.bookmarkStart, W.bookmarkEnd })
+            Unique(kind.LocalName + " w:id", body.Descendants(kind).Select(e => (string?)e.Attribute(W.id)));
+        if (names)
+            Unique("bookmarkStart w:name", body.Descendants(W.bookmarkStart).Select(e => (string?)e.Attribute(W.name)));
+        Unique("wp:docPr id", body.Descendants(WP.docPr).Select(e => (string?)e.Attribute("id")));
+        Unique("w14:paraId", body.Descendants().Select(e => (string?)e.Attribute(W14.paraId)));
     }
 
     // ---- the bookmark pass on hand-written redlines ----------------------------------------------
@@ -427,7 +510,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
             if (accHost != acc || rejHost != rej || accText.Length == 0 || rejText.Length == 0)
                 failures.Add($"{name}: accept «{accText}» in «{accHost}», reject «{rejText}» in «{rejHost}»");
         }
-        CheckUniqueIds(failures, Body(bytes));
+        CheckUniqueIds(failures, Body(bytes), names: false);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
