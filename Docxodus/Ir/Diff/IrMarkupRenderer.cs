@@ -5359,9 +5359,10 @@ internal static partial class IrMarkupRenderer
     /// <summary>True iff the paragraph can be written twice, as a deleted copy and an inserted one, without showing a
     /// text change that is not there or copying anything that must stay single: its runs hold only run properties,
     /// pictures (<c>w:drawing</c>, <c>w:pict</c>), breaks, tabs and Word's rendered page breaks (nothing that
-    /// prints text, as a page number or a date element would), it carries no revision and no section break, and
-    /// its content is plain runs (no nested paragraph, as in a text box) with no range marker (comment,
-    /// permission, or a bookmark other than Word's position bookmarks closed inside it,
+    /// prints text, as a page number or a date element would), it refers to no part but images (<c>a:blip</c>,
+    /// <c>v:imagedata</c>: the two copies would share a chart's or a diagram's part), it carries no revision and no
+    /// section break, and its content is plain runs (no nested paragraph, as in a text box) with no range marker
+    /// (comment, permission, or a bookmark other than Word's position bookmarks closed inside it,
     /// <see cref="IsWordPositionBookmark"/>) and no note or comment reference.</summary>
     private static bool IsSplittableUnchangedParagraph(XElement e)
     {
@@ -5379,7 +5380,9 @@ internal static partial class IrMarkupRenderer
         return e.Name == W.p && !HasRangeCrossingParagraph(e)
             && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r || c.Name == W.bookmarkStart || c.Name == W.bookmarkEnd)
             && e.Descendants(W.r).All(r => r.Parent == e && r.Elements().All(c => runContent.Contains(c.Name)))
-            && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d));
+            && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d))
+            && e.Descendants().All(d => d.Name == A.blip || d.Name == VML.imagedata
+                                        || d.Attributes().All(a => a.Name.Namespace != R.r));
     }
 
     /// <summary>A copy of a text-free paragraph (<see cref="IsSplittableUnchangedParagraph"/>: it has no

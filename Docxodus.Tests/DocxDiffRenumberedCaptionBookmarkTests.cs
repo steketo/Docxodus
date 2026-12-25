@@ -357,6 +357,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     [InlineData("PAGE field after the picture")]
     [InlineData("cited _Hlk around the picture")]
     [InlineData("page number after the picture")]
+    [InlineData("chart beside the picture")]
     public void Compare_TextFreeParagraphWithAMarkerOrAField_KeepsTheEarlierHandling(string content)
     {
         var bookmarks = new[] { "_Ref_fig_legend" };
@@ -366,6 +367,10 @@ public class DocxDiffRenumberedCaptionBookmarkTests
                 "<w:bookmarkEnd w:id=\"42\"/>"),
             "cited _Hlk around the picture" => PictureWith(HlkStart, "<w:bookmarkEnd w:id=\"41\"/>"),
             "page number after the picture" => PictureWith("", "<w:r><w:pgNum/></w:r>"),
+            "chart beside the picture" => PictureWith("",
+                "<w:r><w:drawing><wp:inline><wp:extent cx=\"100\" cy=\"200\"/><wp:docPr id=\"90\" name=\"Chart\"/>" +
+                $"<a:graphic><a:graphicData uri=\"{ChartNs}\"><c:chart xmlns:c=\"{ChartNs}\" r:id=\"rIdChart\"/>" +
+                "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"),
             _ => PictureWith("", "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
                                  "<w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r>" +
                                  "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"),
@@ -374,6 +379,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
             ? "<w:p>" + Field("REF _Hlk212345679 \\h", "") + "</w:p>"
             : "";
         var (original, revised) = BuildWithPicturesKept(bookmarks, Array.Empty<string>(), picture, tail: citing);
+        if (content.StartsWith("chart", StringComparison.Ordinal))
+            (original, revised) = (WithChart(original), WithChart(revised));
 
         var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
 
@@ -381,6 +388,25 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         CheckOnlyTheRemovedPictureIsRevised(failures, redline);
         CheckViewsIdsAndSchema(failures, redline, original, revised, bookmarks, Array.Empty<string>());
         Assert.True(failures.Count == 0, $"[{content}]\n" + string.Join("\n", failures));
+    }
+
+    private const string ChartNs = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+
+    /// <summary>The document with a one-series bar chart part under <c>rIdChart</c>: two copies of a drawing that
+    /// points at it would share the part.</summary>
+    private static WmlDocument WithChart(WmlDocument document)
+    {
+        using var stream = new MemoryStream();
+        stream.Write(document.DocumentByteArray, 0, document.DocumentByteArray.Length);
+        using (var package = WordprocessingDocument.Open(stream, true))
+        {
+            var chart = package.MainDocumentPart!.AddNewPart<ChartPart>("rIdChart");
+            using var writer = new StreamWriter(chart.GetStream(FileMode.Create, FileAccess.Write));
+            writer.Write($"<c:chartSpace xmlns:c=\"{ChartNs}\"><c:chart><c:plotArea><c:layout/><c:barChart>" +
+                         "<c:barDir val=\"col\"/><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart></c:plotArea>" +
+                         "</c:chart></c:chartSpace>");
+        }
+        return new WmlDocument(document.FileName, stream.ToArray());
     }
 
     /// <summary>Only the removed figure's picture paragraph carries a revision: the details' picture stayed
