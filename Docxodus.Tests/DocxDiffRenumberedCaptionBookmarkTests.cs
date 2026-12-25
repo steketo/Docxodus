@@ -62,6 +62,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
 
     private static byte[] Png(byte tag) => IrTestDocuments.TinyPng.Concat(new[] { tag }).ToArray();
 
+    private const string HlkStart = "<w:bookmarkStart w:id=\"41\" w:name=\"_Hlk212345679\"/>";
+
     private static string Intro => "<w:p>" + R("The belts follow the site boundary.") + "</w:p>";
 
     private static string References(params string[] bookmarks) =>
@@ -78,7 +80,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     /// paragraph mark is not deleted, and the details' picture, unchanged, stands between the two captions. The other
     /// "pictures kept" shapes put beside that picture other content without text, which is split like the bare
     /// picture; with paragraph ids the two copies must not share the picture's <c>w14:paraId</c> or
-    /// <c>wp:docPr</c> id.</summary>
+    /// <c>wp:docPr</c> id, and Word's position bookmarks no field cites (<c>_GoBack</c>, <c>_Hlk…</c>) stay on one
+    /// copy.</summary>
     public static IEnumerable<object[]> Shapes() => new[]
     {
         new object[] { "figures between the captions", new[] { "_Ref_fig_legend" } },
@@ -89,6 +92,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         new object[] { "pictures kept, empty paragraph after the picture", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, inserted paragraph before the picture", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, paragraph ids on the picture", new[] { "_Ref_fig_legend" } },
+        new object[] { "pictures kept, _GoBack in the picture", new[] { "_Ref_fig_legend" } },
+        new object[] { "pictures kept, _Hlk around the picture", new[] { "_Ref_fig_legend" } },
     };
 
     /// <summary>The figures with the pictures Word keeps: the same image parts and names, ids renumbered. The original
@@ -132,6 +137,10 @@ public class DocxDiffRenumberedCaptionBookmarkTests
                     id => Image("rIdB", id, "Picture").Replace("<w:p>",
                         "<w:p xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" w14:paraId=\"1A2B3C4D\" " +
                         "w14:textId=\"77777777\">", StringComparison.Ordinal)),
+                "pictures kept, _GoBack in the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    PictureWith("<w:bookmarkStart w:id=\"40\" w:name=\"_GoBack\"/><w:bookmarkEnd w:id=\"40\"/>", "")),
+                "pictures kept, _Hlk around the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    PictureWith(HlkStart, "<w:bookmarkEnd w:id=\"41\"/>")),
                 _ => BuildWithPicturesKept(bookmarks, Array.Empty<string>()),
             };
         if (shape.StartsWith("figures", StringComparison.Ordinal))
@@ -346,6 +355,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     [Theory]
     [InlineData("_Ref bookmark around the picture")]
     [InlineData("PAGE field after the picture")]
+    [InlineData("cited _Hlk around the picture")]
     public void Compare_TextFreeParagraphWithAMarkerOrAField_KeepsTheEarlierHandling(string content)
     {
         var bookmarks = new[] { "_Ref_fig_legend" };
@@ -353,11 +363,15 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         {
             "_Ref bookmark around the picture" => PictureWith("<w:bookmarkStart w:id=\"42\" w:name=\"_Ref_picture\"/>",
                 "<w:bookmarkEnd w:id=\"42\"/>"),
+            "cited _Hlk around the picture" => PictureWith(HlkStart, "<w:bookmarkEnd w:id=\"41\"/>"),
             _ => PictureWith("", "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
                                  "<w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r>" +
                                  "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"),
         };
-        var (original, revised) = BuildWithPicturesKept(bookmarks, Array.Empty<string>(), picture);
+        var citing = content.StartsWith("cited", StringComparison.Ordinal)
+            ? "<w:p>" + Field("REF _Hlk212345679 \\h", "") + "</w:p>"
+            : "";
+        var (original, revised) = BuildWithPicturesKept(bookmarks, Array.Empty<string>(), picture, tail: citing);
 
         var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
 

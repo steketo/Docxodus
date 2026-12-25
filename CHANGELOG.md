@@ -51,7 +51,9 @@ All notable changes to this project will be documented in this file.
   own compare does, an unchanged paragraph between the two captions is now written as a deleted copy in place and
   an inserted copy before the deleted caption, so the bookmark moves as in the other shapes. Only paragraphs
   without text, fields, range markers or note references are split this way (a picture, or an empty paragraph);
-  an unchanged paragraph with text keeps the earlier handling.
+  of the range markers, Word's position bookmarks `_GoBack` and `_Hlk…` that close inside the paragraph and that
+  no field or hyperlink cites are let through, and the later collapse of repeated names keeps them on the
+  inserted copy only. An unchanged paragraph with text keeps the earlier handling.
 
 ## [14.1.0] - 2026-10-21
 

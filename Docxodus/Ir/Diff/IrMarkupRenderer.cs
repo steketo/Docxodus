@@ -5059,8 +5059,12 @@ internal static partial class IrMarkupRenderer
     /// copy. The one exception is Word's own position bookmarks, <c>_GoBack</c> and <c>_Hlk…</c>, when no field or
     /// hyperlink of any story cites them and their whole range lies on one side of the copy: nothing reads where
     /// they end up. Cross-reference bookmarks (<c>_Ref…</c>, <c>_Toc…</c>) always count, cited or not, since a
-    /// field in a story this pass does not read may cite them. <paramref name="startOf"/> and
-    /// <paramref name="endOf"/> pair each marker with its other end, by id and order.</summary>
+    /// field in a story this pass does not read may cite them. A cited bookmark in an unchanged paragraph between
+    /// the two that <see cref="PlaceBefore"/> splits counts too: step (A) keeps one copy per name, the inserted
+    /// one (<see cref="CollapseWholeBlockBookmark"/>), so rejecting would lose it
+    /// (<see cref="IsSplittableUnchangedParagraph"/> lets only Word's position bookmarks in).
+    /// <paramref name="startOf"/> and <paramref name="endOf"/> pair each marker with its other end, by id and
+    /// order.</summary>
     private static bool HasForeignRangeMarker(CommonTextCandidate c, HashSet<XElement> own, HashSet<string> cited,
         Dictionary<XElement, XElement> startOf, Dictionary<XElement, XElement> endOf)
     {
@@ -5072,8 +5076,7 @@ internal static partial class IrMarkupRenderer
             var start = e.Name == W.bookmarkStart ? e : startOf.GetValueOrDefault(e);
             var end = start == null ? null : endOf.GetValueOrDefault(start);
             var name = (string?)start?.Attribute(W.name);
-            if (start == null || end == null || name == null || cited.Contains(name)
-                || !(name == "_GoBack" || name.StartsWith("_Hlk", StringComparison.Ordinal)))
+            if (start == null || end == null || name == null || cited.Contains(name) || !IsWordPositionBookmark(name))
                 return false;
             return (start.IsBefore(copyStart) && end.IsBefore(copyStart)) || (start.IsAfter(copyEnd) && end.IsAfter(copyEnd));
         }
@@ -5082,8 +5085,17 @@ internal static partial class IrMarkupRenderer
             || c.NewParagraph.Descendants().Any(e => IsBookmarkMarker(e) && !own.Contains(e) && e.IsBefore(c.KeepEnd)
                                                      && !Ignorable(e, c.KeepStart, c.KeepEnd))
             || c.DelParagraph.Descendants().Any(e => IsOtherRangeMarker(e) && e.IsAfter(c.DelStart) && e.IsBefore(c.DelEnd))
-            || c.NewParagraph.Descendants().Any(e => IsOtherRangeMarker(e) && e.IsAfter(c.KeepStart) && e.IsBefore(c.KeepEnd));
+            || c.NewParagraph.Descendants().Any(e => IsOtherRangeMarker(e) && e.IsAfter(c.KeepStart) && e.IsBefore(c.KeepEnd))
+            || (c.DelParagraph.IsBefore(c.NewParagraph)
+                && c.DelParagraph.ElementsAfterSelf().TakeWhile(e => !ReferenceEquals(e, c.NewParagraph))
+                    .Where(IsSplittableUnchangedParagraph).SelectMany(p => p.Descendants(W.bookmarkStart))
+                    .Any(s => cited.Contains((string?)s.Attribute(W.name) ?? "")));
     }
+
+    /// <summary>True iff the name is one of Word's own position bookmarks: <c>_GoBack</c> (where the last edit was)
+    /// or <c>_Hlk…</c> (left by a copy or a hyperlink). Only a field or hyperlink that names one reads it.</summary>
+    private static bool IsWordPositionBookmark(string? name) =>
+        name == "_GoBack" || name?.StartsWith("_Hlk", StringComparison.Ordinal) == true;
 
     /// <summary>Pair every bookmark start with its end in the root, by id and document order (the latest open start
     /// with the end's id), built once for the pass: before step (B) the two sources' ids can coincide.</summary>
@@ -5347,18 +5359,24 @@ internal static partial class IrMarkupRenderer
     /// <summary>True iff the paragraph can be written twice, as a deleted copy and an inserted one, without showing a
     /// text change that is not there or copying anything that must stay single: it holds no text and no field (a
     /// picture, or nothing), carries no revision and no section break, and its content is plain runs (no nested
-    /// paragraph, as in a text box) with no range marker (bookmark, comment, permission) and no note or comment
+    /// paragraph, as in a text box) with no range marker (comment, permission, or a bookmark other than Word's
+    /// position bookmarks closed inside it, <see cref="IsWordPositionBookmark"/>) and no note or comment
     /// reference.</summary>
     private static bool IsSplittableUnchangedParagraph(XElement e)
     {
         var refused = new HashSet<XName>
         {
             W.t, W.sym, W.instrText, W.fldChar, W.p, W.ins, W.del, W.moveFrom, W.moveTo, W.rPrChange, W.pPrChange,
-            W.bookmarkStart, W.bookmarkEnd, W.commentRangeStart, W.commentRangeEnd, W.commentReference, W.permStart,
+            W.bookmarkStart, W.commentRangeStart, W.commentRangeEnd, W.commentReference, W.permStart,
             W.permEnd, W.footnoteReference, W.endnoteReference, W.sectPr,
         };
-        return e.Name == W.p && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r)
-            && e.Descendants(W.r).All(r => r.Parent == e) && !e.Descendants().Any(d => refused.Contains(d.Name));
+        // A bookmark is judged by its start: with no range crossing the paragraph, every end closes a start in it.
+        bool IsPositionBookmarkStart(XElement d) =>
+            d.Name == W.bookmarkStart && IsWordPositionBookmark((string?)d.Attribute(W.name));
+        return e.Name == W.p && !HasRangeCrossingParagraph(e)
+            && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r || c.Name == W.bookmarkStart || c.Name == W.bookmarkEnd)
+            && e.Descendants(W.r).All(r => r.Parent == e)
+            && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d));
     }
 
     /// <summary>A copy of a text-free paragraph (<see cref="IsSplittableUnchangedParagraph"/>: it has no
