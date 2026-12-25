@@ -4917,8 +4917,11 @@ internal static partial class IrMarkupRenderer
     /// text that accepting keeps; the revised copy opens the text accepting keeps in its paragraph; the two
     /// enclosed texts, field codes and run properties included, are equal and every field they hold is whole; the
     /// two paragraphs have equal properties. Between the two paragraphs only whole-deleted paragraphs may remain:
-    /// whole-inserted ones in between are moved out, which changes neither resolution, and a revised paragraph
-    /// that comes first must itself be whole-inserted. Names whose copies enclose the same runs (two bookmarks on
+    /// whole-inserted ones in between are moved out, which changes neither resolution; an unchanged paragraph in
+    /// between (the picture of the figure that takes the number, which both documents keep) becomes a deleted copy
+    /// in place and an inserted copy moved out, as Word's compare writes it, when it holds no text (see
+    /// <see cref="IsSplittableUnchangedParagraph"/>); and a revised paragraph that comes first must itself be
+    /// whole-inserted. Names whose copies enclose the same runs (two bookmarks on
     /// one caption) move together; any other range marker in the deleted paragraph, or in the revised one before
     /// the copy's end, keeps the pair out (the rewrite would leave it around deleted text). Each group is checked
     /// again on the markup the earlier groups left, right before it is rewritten: a rewrite moves paragraphs and
@@ -4975,7 +4978,8 @@ internal static partial class IrMarkupRenderer
             touched.Add(first.DelParagraph);
             touched.Add(first.NewParagraph);
             changed = true;
-            PlaceBefore(first.DelParagraph, first.NewParagraph);
+            var deletedMark = first.DelParagraph.Element(W.pPr)!.Element(W.rPr)!.Element(W.del)!;
+            PlaceBefore(first.DelParagraph, first.NewParagraph, deletedMark, nextId);
             foreach (var c in members)
             {
                 RemoveBookmarkMarker(c!.KeepStart);
@@ -4983,7 +4987,6 @@ internal static partial class IrMarkupRenderer
                 LiftBookmarkBare(c.DelStart);
                 LiftBookmarkBare(c.DelEnd);
             }
-            var deletedMark = first.DelParagraph.Element(W.pPr)!.Element(W.rPr)!.Element(W.del)!;
             foreach (var run in first.DelRuns)
                 UnwrapDeletedRun(run, nextId);
             foreach (var run in first.KeepRuns)
@@ -5284,8 +5287,9 @@ internal static partial class IrMarkupRenderer
     }
 
     /// <summary>True iff the deleted paragraph can stand before the revised one with only whole-deleted paragraphs
-    /// between them: every paragraph between is whole-deleted or whole-inserted (then it can move), and a revised
-    /// paragraph that comes first is itself whole-inserted.</summary>
+    /// between them: every paragraph between is whole-deleted or whole-inserted (then it can move), or, when the
+    /// deleted paragraph comes first, unchanged and splittable (<see cref="IsSplittableUnchangedParagraph"/>); and a
+    /// revised paragraph that comes first is itself whole-inserted.</summary>
     private static bool CanPlaceBefore(XElement pDel, XElement pNew)
     {
         bool delFirst = pDel.IsBefore(pNew);
@@ -5293,21 +5297,33 @@ internal static partial class IrMarkupRenderer
             return false;
         var (from, to) = delFirst ? (pDel, pNew) : (pNew, pDel);
         return from.ElementsAfterSelf().TakeWhile(e => !ReferenceEquals(e, to))
-            .All(e => IsWholeDeletedParagraph(e) || IsWholeInsertedParagraph(e));
+            .All(e => IsWholeDeletedParagraph(e) || IsWholeInsertedParagraph(e)
+                      || (delFirst && IsSplittableUnchangedParagraph(e)));
     }
 
     /// <summary>Reorder the whole-revised paragraphs between the two so that the deleted paragraph is followed only
     /// by whole-deleted paragraphs up to the revised one. Each resolution keeps one side's paragraphs, in their
-    /// order, so moving a whole-inserted paragraph past a whole-deleted one changes neither.</summary>
-    private static void PlaceBefore(XElement pDel, XElement pNew)
+    /// order, so moving a whole-inserted paragraph past a whole-deleted one changes neither. An unchanged paragraph
+    /// between (deleted paragraph first) is split as Word's compare writes it: an inserted copy goes before the
+    /// deleted paragraph, and the paragraph itself becomes whole-deleted in place, with revision attributes like
+    /// <paramref name="deletedMark"/>'s. Rejecting keeps it where it was, accepting keeps the copy, where the
+    /// revision has it: before the revised paragraph, with nothing it keeps in between.</summary>
+    private static void PlaceBefore(XElement pDel, XElement pNew, XElement deletedMark, Func<int> nextId)
     {
         if (pDel.IsBefore(pNew))
         {
-            foreach (var inserted in pDel.ElementsAfterSelf().TakeWhile(e => !ReferenceEquals(e, pNew))
-                         .Where(IsWholeInsertedParagraph).ToList())
+            foreach (var between in pDel.ElementsAfterSelf().TakeWhile(e => !ReferenceEquals(e, pNew)).ToList())
             {
-                inserted.Remove();
-                pDel.AddBeforeSelf(inserted);
+                if (IsWholeInsertedParagraph(between))
+                {
+                    between.Remove();
+                    pDel.AddBeforeSelf(between);
+                }
+                else if (!IsWholeDeletedParagraph(between))
+                {
+                    pDel.AddBeforeSelf(WholeRevisedCopy(between, W.ins, deletedMark, nextId));
+                    between.ReplaceWith(WholeRevisedCopy(between, W.del, deletedMark, nextId));
+                }
             }
             return;
         }
@@ -5327,6 +5343,44 @@ internal static partial class IrMarkupRenderer
     private static bool IsWholeInsertedParagraph(XElement e) =>
         e.Name == W.p && HasInsertedMark(e) && e.Element(W.pPr)?.Element(W.sectPr) == null
         && e.Descendants(W.r).All(r => IsUnderRevision(r, e, W.ins)) && !HasRangeCrossingParagraph(e);
+
+    /// <summary>True iff the paragraph can be written twice, as a deleted copy and an inserted one, without showing a
+    /// text change that is not there or copying anything that must stay single: it holds no text and no field (a
+    /// picture, or nothing), carries no revision and no section break, and its content is plain runs (no nested
+    /// paragraph, as in a text box) with no range marker (bookmark, comment, permission) and no note or comment
+    /// reference.</summary>
+    private static bool IsSplittableUnchangedParagraph(XElement e)
+    {
+        var refused = new HashSet<XName>
+        {
+            W.t, W.sym, W.instrText, W.fldChar, W.p, W.ins, W.del, W.moveFrom, W.moveTo, W.rPrChange, W.pPrChange,
+            W.bookmarkStart, W.bookmarkEnd, W.commentRangeStart, W.commentRangeEnd, W.commentReference, W.permStart,
+            W.permEnd, W.footnoteReference, W.endnoteReference, W.sectPr,
+        };
+        return e.Name == W.p && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r)
+            && e.Descendants(W.r).All(r => r.Parent == e) && !e.Descendants().Any(d => refused.Contains(d.Name));
+    }
+
+    /// <summary>A copy of a text-free paragraph (<see cref="IsSplittableUnchangedParagraph"/>: it has no
+    /// <c>w:t</c> or <c>w:instrText</c> to rename) revised whole as <paramref name="kind"/> (<c>w:ins</c> or
+    /// <c>w:del</c>): its mark and its runs, with revision attributes like <paramref name="model"/>'s.</summary>
+    private static XElement WholeRevisedCopy(XElement paragraph, XName kind, XElement model, Func<int> nextId)
+    {
+        var copy = new XElement(paragraph);
+        var pPr = copy.Element(W.pPr);
+        if (pPr == null)
+            copy.AddFirst(pPr = new XElement(W.pPr));
+        var markProperties = pPr.Element(W.rPr);
+        if (markProperties == null)
+            pPr.Add(markProperties = new XElement(W.rPr));
+        markProperties.AddFirst(new XElement(kind, RevisionAttributesLike(model, nextId)));
+        var runs = copy.Elements(W.r).ToList();
+        if (runs.Count == 0)
+            return copy;
+        runs.Remove();
+        copy.Add(new XElement(kind, RevisionAttributesLike(model, nextId), runs));
+        return copy;
+    }
 
     /// <summary>True iff the paragraph holds one end of a bookmark, comment or permission range whose other end is in
     /// another paragraph: moving the paragraph would change what the range spans.</summary>

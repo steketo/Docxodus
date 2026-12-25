@@ -43,6 +43,15 @@ All notable changes to this project will be documented in this file.
   again on the markup the earlier pairs left, and a paragraph holding one end of a range that continues elsewhere
   is not moved. Otherwise the earlier handling stays, and in those cases (a second bookmark on the caption, or any
   other condition not met) rejecting the redline in Word still loses the moved bookmark.
+- Keep the moved cross-reference bookmark of a renumbered caption in both views when the picture between the two
+  captions is unchanged. Once renumbered pictures compare equal, the caption that takes the removed figure's
+  number is paired and changed only in its `SEQ` result, and the unchanged picture between it and the deleted
+  caption stopped the bookmark from moving onto the deleted caption's "Figure 24": the bookmark stayed on the
+  renumbered caption, and rejecting the redline in Word left it, and its `REF` fields, on "Figure 25". As Word's
+  own compare does, an unchanged paragraph between the two captions is now written as a deleted copy in place and
+  an inserted copy before the deleted caption, so the bookmark moves as in the other shapes. Only paragraphs
+  without text, fields, range markers or note references are split this way (a picture, or an empty paragraph);
+  an unchanged paragraph with text keeps the earlier handling.
 
 ## [14.1.0] - 2026-10-21
 
