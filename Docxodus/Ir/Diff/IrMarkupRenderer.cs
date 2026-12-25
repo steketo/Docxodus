@@ -5357,11 +5357,12 @@ internal static partial class IrMarkupRenderer
         && e.Descendants(W.r).All(r => IsUnderRevision(r, e, W.ins)) && !HasRangeCrossingParagraph(e);
 
     /// <summary>True iff the paragraph can be written twice, as a deleted copy and an inserted one, without showing a
-    /// text change that is not there or copying anything that must stay single: it holds no text and no field (a
-    /// picture, or nothing), carries no revision and no section break, and its content is plain runs (no nested
-    /// paragraph, as in a text box) with no range marker (comment, permission, or a bookmark other than Word's
-    /// position bookmarks closed inside it, <see cref="IsWordPositionBookmark"/>) and no note or comment
-    /// reference.</summary>
+    /// text change that is not there or copying anything that must stay single: its runs hold only run properties,
+    /// pictures (<c>w:drawing</c>, <c>w:pict</c>), breaks, tabs and Word's rendered page breaks (nothing that
+    /// prints text, as a page number or a date element would), it carries no revision and no section break, and
+    /// its content is plain runs (no nested paragraph, as in a text box) with no range marker (comment,
+    /// permission, or a bookmark other than Word's position bookmarks closed inside it,
+    /// <see cref="IsWordPositionBookmark"/>) and no note or comment reference.</summary>
     private static bool IsSplittableUnchangedParagraph(XElement e)
     {
         var refused = new HashSet<XName>
@@ -5370,12 +5371,14 @@ internal static partial class IrMarkupRenderer
             W.bookmarkStart, W.commentRangeStart, W.commentRangeEnd, W.commentReference, W.permStart,
             W.permEnd, W.footnoteReference, W.endnoteReference, W.sectPr,
         };
+        // What a run may hold, listed rather than refused: run content this list does not know keeps the paragraph whole.
+        var runContent = new HashSet<XName> { W.rPr, W.drawing, W.pict, W.br, W.cr, W.tab, W.lastRenderedPageBreak };
         // A bookmark is judged by its start: with no range crossing the paragraph, every end closes a start in it.
         bool IsPositionBookmarkStart(XElement d) =>
             d.Name == W.bookmarkStart && IsWordPositionBookmark((string?)d.Attribute(W.name));
         return e.Name == W.p && !HasRangeCrossingParagraph(e)
             && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r || c.Name == W.bookmarkStart || c.Name == W.bookmarkEnd)
-            && e.Descendants(W.r).All(r => r.Parent == e)
+            && e.Descendants(W.r).All(r => r.Parent == e && r.Elements().All(c => runContent.Contains(c.Name)))
             && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d));
     }
 

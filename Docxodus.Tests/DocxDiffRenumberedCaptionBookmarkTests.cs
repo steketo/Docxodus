@@ -356,6 +356,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     [InlineData("_Ref bookmark around the picture")]
     [InlineData("PAGE field after the picture")]
     [InlineData("cited _Hlk around the picture")]
+    [InlineData("page number after the picture")]
     public void Compare_TextFreeParagraphWithAMarkerOrAField_KeepsTheEarlierHandling(string content)
     {
         var bookmarks = new[] { "_Ref_fig_legend" };
@@ -364,6 +365,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
             "_Ref bookmark around the picture" => PictureWith("<w:bookmarkStart w:id=\"42\" w:name=\"_Ref_picture\"/>",
                 "<w:bookmarkEnd w:id=\"42\"/>"),
             "cited _Hlk around the picture" => PictureWith(HlkStart, "<w:bookmarkEnd w:id=\"41\"/>"),
+            "page number after the picture" => PictureWith("", "<w:r><w:pgNum/></w:r>"),
             _ => PictureWith("", "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
                                  "<w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r>" +
                                  "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"),
