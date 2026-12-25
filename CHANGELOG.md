@@ -50,9 +50,9 @@ All notable changes to this project will be documented in this file.
   renumbered caption, and rejecting the redline in Word left it, and its `REF` fields, on "Figure 25". As Word's
   own compare does, an unchanged paragraph between the two captions is now written as a deleted copy in place and
   an inserted copy before the deleted caption, so the bookmark moves as in the other shapes. Only paragraphs
-  whose runs hold nothing but pictures (`w:drawing`, `w:pict`), breaks and tabs, with no field, range marker or
-  note reference, and that refer to no part but images (a chart or a diagram would have its part shared by the
-  two copies), are split this way (a picture, or an empty paragraph); any other run content, such as a page
+  whose runs hold nothing but pictures (`w:drawing`, `w:pict`), breaks, tabs and empty text, with no field,
+  range marker or note reference, and that refer to no part but images (a chart or a diagram would have its
+  part shared by the two copies), are split this way (a picture, or an empty paragraph); any other run content, such as a page
   number or a date element, keeps the earlier handling. Of the range markers, Word's position bookmarks
   `_GoBack` and `_Hlk…` that close inside the paragraph and that no field or hyperlink cites are let through,
   and the later collapse of repeated names keeps them on the inserted copy only. An unchanged paragraph with

@@ -94,6 +94,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         new object[] { "pictures kept, paragraph ids on the picture", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, _GoBack in the picture", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, _Hlk around the picture", new[] { "_Ref_fig_legend" } },
+        new object[] { "pictures kept, empty text run after the picture", new[] { "_Ref_fig_legend" } },
     };
 
     /// <summary>The figures with the pictures Word keeps: the same image parts and names, ids renumbered. The original
@@ -141,6 +142,8 @@ public class DocxDiffRenumberedCaptionBookmarkTests
                     PictureWith("<w:bookmarkStart w:id=\"40\" w:name=\"_GoBack\"/><w:bookmarkEnd w:id=\"40\"/>", "")),
                 "pictures kept, _Hlk around the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
                     PictureWith(HlkStart, "<w:bookmarkEnd w:id=\"41\"/>")),
+                "pictures kept, empty text run after the picture" => BuildWithPicturesKept(bookmarks, Array.Empty<string>(),
+                    PictureWith("", "<w:r><w:t></w:t></w:r>")),
                 _ => BuildWithPicturesKept(bookmarks, Array.Empty<string>()),
             };
         if (shape.StartsWith("figures", StringComparison.Ordinal))
@@ -463,10 +466,12 @@ public class DocxDiffRenumberedCaptionBookmarkTests
     }
 
     /// <summary>Ids and bookmark names are unique in the redline (<see cref="CheckUniqueIds"/>), and the redline adds
-    /// no schema error the inputs lack.</summary>
+    /// no schema error the inputs lack; deleted runs hold their text as <c>w:delText</c>, never <c>w:t</c>.</summary>
     private static void CheckIdsAndSchema(List<string> failures, byte[] redline, WmlDocument original, WmlDocument revised)
     {
         CheckUniqueIds(failures, Body(redline), names: true);
+        if (Body(redline).Descendants(W.del).Descendants(W.t).Any())
+            failures.Add("redline: a w:t inside a w:del");
         var known = PackageValidation.ErrorKeys(original, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription);
         known.UnionWith(PackageValidation.ErrorKeys(revised, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription));
         var fresh = PackageValidation.ErrorKeys(redline, FileFormatVersions.Office2019, PackageValidation.Keys.IdAtXPathDescription)

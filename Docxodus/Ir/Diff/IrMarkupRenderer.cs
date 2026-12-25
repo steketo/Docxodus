@@ -5374,20 +5374,22 @@ internal static partial class IrMarkupRenderer
         };
         // What a run may hold, listed rather than refused: run content this list does not know keeps the paragraph whole.
         var runContent = new HashSet<XName> { W.rPr, W.drawing, W.pict, W.br, W.cr, W.tab, W.lastRenderedPageBreak };
+        static bool IsEmptyText(XElement d) => d.Name == W.t && d.Value.Length == 0;
         // A bookmark is judged by its start: with no range crossing the paragraph, every end closes a start in it.
         bool IsPositionBookmarkStart(XElement d) =>
             d.Name == W.bookmarkStart && IsWordPositionBookmark((string?)d.Attribute(W.name));
         return e.Name == W.p && !HasRangeCrossingParagraph(e)
             && e.Elements().All(c => c.Name == W.pPr || c.Name == W.r || c.Name == W.bookmarkStart || c.Name == W.bookmarkEnd)
-            && e.Descendants(W.r).All(r => r.Parent == e && r.Elements().All(c => runContent.Contains(c.Name)))
-            && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d))
+            && e.Descendants(W.r).All(r => r.Parent == e && r.Elements().All(c => runContent.Contains(c.Name) || IsEmptyText(c)))
+            && !e.Descendants().Any(d => refused.Contains(d.Name) && !IsPositionBookmarkStart(d) && !IsEmptyText(d))
             && e.Descendants().All(d => d.Name == A.blip || d.Name == VML.imagedata
                                         || d.Attributes().All(a => a.Name.Namespace != R.r));
     }
 
-    /// <summary>A copy of a text-free paragraph (<see cref="IsSplittableUnchangedParagraph"/>: it has no
-    /// <c>w:t</c> or <c>w:instrText</c> to rename) revised whole as <paramref name="kind"/> (<c>w:ins</c> or
-    /// <c>w:del</c>): its mark and its runs, with revision attributes like <paramref name="model"/>'s.</summary>
+    /// <summary>A copy of a text-free paragraph (<see cref="IsSplittableUnchangedParagraph"/>: its only text
+    /// elements are empty <c>w:t</c>, which the deleted copy renames to <c>w:delText</c>) revised whole as
+    /// <paramref name="kind"/> (<c>w:ins</c> or <c>w:del</c>): its mark and its runs, with revision attributes like
+    /// <paramref name="model"/>'s.</summary>
     private static XElement WholeRevisedCopy(XElement paragraph, XName kind, XElement model, Func<int> nextId)
     {
         var copy = new XElement(paragraph);
@@ -5402,6 +5404,9 @@ internal static partial class IrMarkupRenderer
         if (runs.Count == 0)
             return copy;
         runs.Remove();
+        if (kind == W.del)
+            foreach (var run in runs)
+                RenameRunText(run, toDeleted: true);
         copy.Add(new XElement(kind, RevisionAttributesLike(model, nextId), runs));
         return copy;
     }
