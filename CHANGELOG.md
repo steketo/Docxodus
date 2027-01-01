@@ -27,6 +27,9 @@ All notable changes to this project will be documented in this file.
   Word's own compare does, and an inserted copy is lifted out of its `w:ins`, so the name survives accept and
   reject; a copy between blocks stays tracked, and the name then survives accept only. A name the revised
   document itself repeats is left as it is.
+- Move a renumbered caption's cross-reference bookmark also when the caption's label holds the page break Word
+  last rendered or a non-breaking hyphen: either one left the bookmark on the inserted copy only, and rejecting
+  the redline emptied it.
 - Keep a cross-reference bookmark in both views when a figure is removed and the next caption takes its number.
   The bookmark enclosed "Figure 24" on the original's deleted caption and on the revision's renumbered caption,
   and only the revision's copy was kept, on inserted text: rejecting the redline in Word removed that text with

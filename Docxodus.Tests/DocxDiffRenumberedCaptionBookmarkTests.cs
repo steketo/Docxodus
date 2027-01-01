@@ -87,6 +87,9 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         new object[] { "figures between the captions", new[] { "_Ref_fig_legend" } },
         new object[] { "figures between the captions, two bookmarks", new[] { "_Ref_fig_legend", "_Ref_fig_types_a_b" } },
         new object[] { "captions only", new[] { "_Ref_fig_legend" } },
+        new object[] { "captions only, rendered page break in the original's label", new[] { "_Ref_fig_legend" } },
+        new object[] { "captions only, rendered page break in the revised label", new[] { "_Ref_fig_legend" } },
+        new object[] { "captions only, non-breaking hyphen in the labels", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept", new[] { "_Ref_fig_legend" } },
         new object[] { "pictures kept, two bookmarks", new[] { "_Ref_fig_types_a_b", "_Ref_fig_legend" } },
         new object[] { "pictures kept, empty paragraph after the picture", new[] { "_Ref_fig_legend" } },
@@ -158,11 +161,33 @@ public class DocxDiffRenumberedCaptionBookmarkTests
                 ("rIdB", Png(2)), ("rIdC", Png(3)));
             return (original, revised);
         }
+        // "captions only", plain or with what Word puts inside a label: the page break it rendered last time, on one
+        // side only, and the non-breaking hyphen of chapter numbering, on both.
+        var label = R("Figure ");
+        var broken = label.Replace("<w:r>", "<w:r><w:lastRenderedPageBreak/>", StringComparison.Ordinal);
+        var hyphenated = label + "<w:r><w:noBreakHyphen/></w:r>";
+        var originalCaptions = Caption("24", Legend, bookmarks) + Caption("25", Details) + Caption("26", Rows);
+        var revisedCaptions = Caption("24", Details, bookmarks) + Caption("25", Rows);
+        if (shape.EndsWith("the original's label", StringComparison.Ordinal))
+        {
+            var legend = Caption("24", Legend, bookmarks);
+            originalCaptions = originalCaptions.Replace(legend,
+                legend.Replace(label, broken, StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+        if (shape.EndsWith("the revised label", StringComparison.Ordinal))
+        {
+            var details = Caption("24", Details, bookmarks);
+            revisedCaptions = revisedCaptions.Replace(details,
+                details.Replace(label, broken, StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+        if (shape.EndsWith("non-breaking hyphen in the labels", StringComparison.Ordinal))
+        {
+            originalCaptions = originalCaptions.Replace(label, hyphenated, StringComparison.Ordinal);
+            revisedCaptions = revisedCaptions.Replace(label, hyphenated, StringComparison.Ordinal);
+        }
         return (
-            IrTestDocuments.FromBodyXml(Intro + Caption("24", Legend, bookmarks) + Caption("25", Details) +
-                                        Caption("26", Rows) + References(bookmarks)),
-            IrTestDocuments.FromBodyXml(Intro + Caption("24", Details, bookmarks) + Caption("25", Rows) +
-                                        References(bookmarks)));
+            IrTestDocuments.FromBodyXml(Intro + originalCaptions + References(bookmarks)),
+            IrTestDocuments.FromBodyXml(Intro + revisedCaptions + References(bookmarks)));
     }
 
     /// <summary>Accepting the redline gives the revision's paragraphs and puts each bookmark once on the revision's
@@ -294,6 +319,50 @@ public class DocxDiffRenumberedCaptionBookmarkTests
                 .Contains("Legend", StringComparison.Ordinal));
         Assert.Empty(legend.Descendants(W.t));
     }
+
+    /// <summary>Control: only one label holds the non-breaking hyphen of chapter numbering, so the two copies enclose
+    /// different text and the captions keep the earlier handling. Joined, accepting would print the original's label
+    /// in the revised caption, with a hyphen the revision lacks or without the one it has; <see cref="Paragraphs"/>
+    /// does not read the hyphen, so each view's hyphens are counted per paragraph.</summary>
+    [Theory]
+    [InlineData("original's label")]
+    [InlineData("revised label")]
+    public void Compare_NonBreakingHyphenInOneLabelOnly_KeepsTheEarlierHandling(string side)
+    {
+        const string bookmark = "_Ref_fig_legend";
+        var hyphenated = R("Figure ") + "<w:r><w:noBreakHyphen/></w:r>";
+        var legend = Caption("24", Legend, bookmark);
+        var details = Caption("24", Details, bookmark);
+        if (side == "original's label")
+            legend = legend.Replace(R("Figure "), hyphenated, StringComparison.Ordinal);
+        else
+            details = details.Replace(R("Figure "), hyphenated, StringComparison.Ordinal);
+        var (original, revised) = CaptionsOnly(legend, details, bookmark);
+
+        var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
+
+        var failures = new List<string>();
+        var accepted = DocxDiffOps.AcceptRevisions(redline);
+        var rejected = DocxDiffOps.RejectRevisions(redline);
+        CompareView(failures, "accept", revised.DocumentByteArray, accepted, new[] { bookmark });
+        CompareView(failures, "reject", original.DocumentByteArray, rejected, Array.Empty<string>());
+        if (Hyphens(accepted) != Hyphens(revised.DocumentByteArray))
+            failures.Add($"accept: non-breaking hyphens per paragraph {Hyphens(accepted)}, expected {Hyphens(revised.DocumentByteArray)}");
+        if (Hyphens(rejected) != Hyphens(original.DocumentByteArray))
+            failures.Add($"reject: non-breaking hyphens per paragraph {Hyphens(rejected)}, expected {Hyphens(original.DocumentByteArray)}");
+        CheckIdsAndSchema(failures, redline, original, revised);
+        Assert.True(failures.Count == 0, $"[{side}]\n" + string.Join("\n", failures));
+    }
+
+    /// <summary>"Captions only" with the given captions: <paramref name="legend"/> opens the original's captions and
+    /// <paramref name="details"/> the revision's, and the references cite <paramref name="bookmark"/>.</summary>
+    private static (WmlDocument Original, WmlDocument Revised) CaptionsOnly(string legend, string details, string bookmark) =>
+        (IrTestDocuments.FromBodyXml(Intro + legend + Caption("25", Details) + Caption("26", Rows) + References(bookmark)),
+         IrTestDocuments.FromBodyXml(Intro + details + Caption("25", Rows) + References(bookmark)));
+
+    /// <summary>The number of <c>w:noBreakHyphen</c> in each body paragraph.</summary>
+    private static string Hyphens(byte[] bytes) =>
+        string.Join(",", Body(bytes).Elements(W.p).Select(p => p.Descendants(W.noBreakHyphen).Count()));
 
     // ---- picture ids renumbered by Word (AutoRel SCR-4) ------------------------------------------------------------
 
@@ -666,8 +735,7 @@ public class DocxDiffRenumberedCaptionBookmarkTests
         else
             details = details.Replace("<w:p>", "<w:p><w:bookmarkStart w:id=\"40\" w:name=\"_GoBack\"/><w:bookmarkEnd w:id=\"40\"/>",
                                       StringComparison.Ordinal);
-        var original = IrTestDocuments.FromBodyXml(Intro + legend + Caption("25", Details) + Caption("26", Rows) + References(bookmark));
-        var revised = IrTestDocuments.FromBodyXml(Intro + details + Caption("25", Rows) + References(bookmark));
+        var (original, revised) = CaptionsOnly(legend, details, bookmark);
 
         var redline = DocxCompare.Compare(original, revised).DocumentByteArray;
 

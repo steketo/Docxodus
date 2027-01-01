@@ -5260,7 +5260,9 @@ internal static partial class IrMarkupRenderer
     }
 
     /// <summary>Append one run child to the signature; false for content the signature does not model or a field
-    /// end without its begin.</summary>
+    /// end without its begin. The page break Word last rendered (<c>w:lastRenderedPageBreak</c>) adds nothing: it is
+    /// not content, and a saved document has it where its twin does not. The non-breaking hyphen of a chapter-numbered
+    /// label is content, and both copies must have it.</summary>
     private static bool AppendRunChild(System.Text.StringBuilder text, XElement child, ref int depth)
     {
         if (child.Name == W.t || child.Name == W.delText)
@@ -5269,6 +5271,8 @@ internal static partial class IrMarkupRenderer
             text.Append("\u0001i").Append(child.Value).Append('\u0001');
         else if (child.Name == W.tab)
             text.Append('\t');
+        else if (child.Name == W.noBreakHyphen)
+            text.Append("\u0001h\u0001");
         else if (child.Name == W.fldChar)
         {
             var type = (string?)child.Attribute(W.fldCharType);
@@ -5276,7 +5280,7 @@ internal static partial class IrMarkupRenderer
             else if (type == "end" && --depth < 0) return false;
             text.Append("\u0001f").Append(type).Append('\u0001');
         }
-        else
+        else if (child.Name != W.lastRenderedPageBreak)
             return false;
         return true;
     }
