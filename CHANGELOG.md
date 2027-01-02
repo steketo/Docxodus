@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A picture whose non-visual id (`pic:cNvPr/@id`) Word renumbered, as it does when a figure before it is removed, is no longer compared as a different picture: it was unchanged but the redline deleted and reinserted it.
+
 ## [17.4.1] - 2027-01-01
 
 ### Fixed
